@@ -30,6 +30,7 @@ import {
   revertCancel,
   setApplicationWaitlist,
   releasePaymentClaim,
+  setAutoCancelExempt,
   saveAdminMemo,
   revealInsuranceRoster,
   revealInsuranceBackDigits,
@@ -48,6 +49,7 @@ import {
 } from './actions'
 import { SmsHistory, SmsAttentionBanner } from './SmsHistory'
 import { refundableAmount } from '@/lib/refundMath'
+import { depositDeadline, deadlineBase } from '@/lib/depositDeadline'
 
 // 정상 생애주기(순방향 진행) vs 예외/종료(오프램프) — 같은 층위 아님.
 const LIFECYCLE: ApplicationStatus[] = ['pending', 'paid', 'completed']
@@ -100,6 +102,11 @@ const ASSIGN_OPTIONS: { key: AssignFilter; label: string }[] = [
   { key: 'in', label: '정원' },
   { key: 'wait', label: '예비' },
 ]
+
+// 입금기한 표시용 — Date → KST 날짜 'YYYY/MM/DD'(formatDate).
+function kstDateOf(d: Date): string {
+  return formatDate(new Date(d.getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10))
+}
 
 // 예비(정원초과) 배지 — 상태 배지(soft tint pill)와 확실히 구분. 예외·주의 성격이라 solid 채움 + 경고 아이콘 + 백색 텍스트.
 function WaitlistBadge() {
@@ -316,9 +323,14 @@ function ApplicationsPanel({
         a.due_amount > 0 ? (
           <Badge color="orange" size="sm">추가입금 대기</Badge>
         ) : (
-          <Badge color={APPLICATION_STATUS[a.status].color} size="sm">
-            {APPLICATION_STATUS[a.status].label}
-          </Badge>
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <Badge color={APPLICATION_STATUS[a.status].color} size="sm">
+              {APPLICATION_STATUS[a.status].label}
+            </Badge>
+            {a.status === 'pending' && a.auto_cancel_exempt && (
+              <Badge color="slate" size="sm">자동취소 제외</Badge>
+            )}
+          </span>
         ),
     },
     {
@@ -1008,6 +1020,41 @@ function DetailModal({
               거절 (취소)
             </button>
           </div>
+        </div>
+      )}
+
+      {/* 입금기한 자동취소 — 입금대기(정원 내) 건만. 제외 지정 시 기한이 지나도 자동취소하지 않음(lib/autoCancel). */}
+      {app.status === 'pending' && !app.is_waitlisted && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[8px] bg-[#f3f4f6] px-3 py-2 text-[12.5px]">
+          {app.auto_cancel_exempt ? (
+            <Badge color="slate" size="sm">자동취소 제외</Badge>
+          ) : (
+            <span className="font-[500] text-[#5b6675]">입금기한</span>
+          )}
+          <span className="font-[300] tabular-nums text-[#4b5563]">
+            {kstDateOf(depositDeadline(deadlineBase(app.created_at, app.waitlist_released_at)))} 23:59
+            {app.auto_cancel_exempt
+              ? ' 지나도 자동취소 안 함'
+              : app.auto_cancel_restored
+                ? ' · 자동취소 되돌린 건(다시 자동취소 안 함)'
+                : ' 지나면 자동취소'}
+          </span>
+          {!app.auto_cancel_restored && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                const msg = app.auto_cancel_exempt
+                  ? '자동취소 제외를 해제할까요? 입금기한이 지나 있으면 다음 자동취소 때 취소됩니다.'
+                  : '이 신청을 자동취소에서 제외할까요? 입금기한이 지나도 취소되지 않습니다.'
+                if (!confirm(msg)) return
+                runAndRefresh(() => setAutoCancelExempt(app.id, !app.auto_cancel_exempt))
+              }}
+              className="ml-auto text-[11.5px] font-[400] text-[#1e3a5f] underline-offset-2 hover:underline disabled:opacity-40"
+            >
+              {app.auto_cancel_exempt ? '제외 해제' : '자동취소 제외'}
+            </button>
+          )}
         </div>
       )}
 

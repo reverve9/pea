@@ -62,6 +62,38 @@ export async function getAllInquiries(): Promise<InquiryAdmin[]> {
   return (data as InquiryAdmin[]) ?? []
 }
 
+// 자동취소 관련 열(39 SQL auto_cancel_exempt, 32 SQL auto_cancelled_at·waitlist_released_at). 실패 시 빈 맵.
+// restored = 자동취소 기록이 있는데 지금 취소 상태가 아닌 건(관리자 되돌림). 2000-01-01 은 임시 제외 표시라 제외.
+const EXEMPT_MARK = '2000-01-01'
+async function autoCancelInfo(): Promise<
+  Map<string, { exempt: boolean; restored: boolean; waitlistReleasedAt: string | null }>
+> {
+  const out = new Map<string, { exempt: boolean; restored: boolean; waitlistReleasedAt: string | null }>()
+  const { data, error } = await supabaseAdmin
+    .from('applications')
+    .select('id, status, auto_cancel_exempt, auto_cancelled_at, waitlist_released_at')
+  if (error) {
+    console.warn('[adminQueries] autoCancelInfo:', error.code ?? error.message)
+    return out
+  }
+  type R = {
+    id: string
+    status: ApplicationStatus
+    auto_cancel_exempt: boolean | null
+    auto_cancelled_at: string | null
+    waitlist_released_at: string | null
+  }
+  for (const r of (data as R[]) ?? []) {
+    const mark = r.auto_cancelled_at?.startsWith(EXEMPT_MARK) ?? false
+    out.set(r.id, {
+      exempt: r.auto_cancel_exempt === true,
+      restored: r.auto_cancelled_at != null && !mark && r.status !== 'cancelled',
+      waitlistReleasedAt: r.waitlist_released_at,
+    })
+  }
+  return out
+}
+
 // 신청 전체 — 세션(→과정)·참가자 조인. 뒷자리 원문은 실어보내지 않고 has_insurance 플래그만.
 // 정렬: 입금완료 신고 대기(pending+claimed)를 최상단으로, 그다음 최신순.
 export async function getAllApplications(): Promise<ApplicationAdmin[]> {
@@ -80,6 +112,8 @@ export async function getAllApplications(): Promise<ApplicationAdmin[]> {
     console.warn('[adminQueries] modRefundTotals:', e?.code ?? e)
     return new Map<string, number>()
   })
+  // 자동취소 관련 열 — 별도 조회(39 SQL 전이어도 목록은 그대로 보여 준다).
+  const cancelInfo = await autoCancelInfo()
 
   type PartRow = {
     id: string
@@ -197,6 +231,9 @@ export async function getAllApplications(): Promise<ApplicationAdmin[]> {
       needs_review: r.status === 'pending' && claimed,
       payer_mismatch:
         claimed && r.payment_claim_name != null && r.payment_claim_name.trim() !== r.applicant_name.trim(),
+      auto_cancel_exempt: cancelInfo.get(r.id)?.exempt ?? false,
+      auto_cancel_restored: cancelInfo.get(r.id)?.restored ?? false,
+      waitlist_released_at: cancelInfo.get(r.id)?.waitlistReleasedAt ?? null,
     }
   })
 

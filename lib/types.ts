@@ -159,6 +159,10 @@ export interface ApplicationAdmin {
   needs_review: boolean
   // 신고 입금자명이 신청자명과 다르면 대조 하이라이트
   payer_mismatch: boolean
+  // 자동취소(입금기한 경과) 관련 — 39 SQL 전이면 조회 실패로 false/null.
+  auto_cancel_exempt: boolean // 관리자 지정 '자동취소 제외'
+  auto_cancel_restored: boolean // 자동취소 후 관리자가 되돌린 건(다시 자동취소 안 됨)
+  waitlist_released_at: string | null // 예비 승인 시각 — 입금기한 기준
 }
 
 // ── 연수 차수(어드민) — sessions CRUD + 정원/신청현황 ──

@@ -266,6 +266,33 @@ export async function releasePaymentClaim(id: string): Promise<ActionResult> {
   }
 }
 
+// 자동취소 제외 지정/해제 — 입금기한이 지나도 자동취소(lib/autoCancel)하지 않게 한다. status 는 건드리지 않는다.
+// 해제 시 2026-11-27 임시 제외 표시(auto_cancelled_at = 2000-01-01)도 함께 비운다(39 SQL 참고). 실제 자동취소 기록은 보존.
+export async function setAutoCancelExempt(id: string, exempt: boolean): Promise<ActionResult> {
+  try {
+    await requireAdmin()
+    const now = new Date().toISOString()
+    const { error } = await supabaseAdmin
+      .from('applications')
+      .update({ auto_cancel_exempt: exempt, auto_cancel_exempt_at: exempt ? now : null, updated_at: now })
+      .eq('id', id)
+    if (error) throw error
+    if (!exempt) {
+      const { error: mErr } = await supabaseAdmin
+        .from('applications')
+        .update({ auto_cancelled_at: null })
+        .eq('id', id)
+        .eq('auto_cancelled_at', '2000-01-01T00:00:00+00:00')
+      if (mErr) throw mErr
+    }
+    revalidatePath('/admin/applications')
+    return { ok: true }
+  } catch (e) {
+    console.error('[applications] setAutoCancelExempt:', e)
+    return { ok: false, error: '자동취소 제외 변경에 실패했습니다.' }
+  }
+}
+
 // 참가자 상세(성함·연락처·생년월일·성별·뒷자리·기초강습·장비·의류사이즈) 어드민 수기 입력.
 // 유선/동반인 확인 후 대신 입력. 셀프필과 동일 로직(participantDetail) 공유.
 export async function updateParticipantDetail(
